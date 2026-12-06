@@ -2,6 +2,7 @@ import streamlit as st
 import base64
 from pathlib import Path
 from importation import importation_fichie as importation
+from exploration import exploration_donnees
 
 st.set_page_config(
     page_title="Projet_DATA-MINIG",
@@ -73,6 +74,8 @@ page = st.sidebar.radio(
 )
 if page == "Importation des données":
     importation()
+elif page == "Exploration des données":
+    exploration_donnees()
 
 
 
