@@ -3,4 +3,4 @@
 (on vas cree les bib que on les beson dans venv pour que ne chnage pas notre py globalmet donc si bib on peut les utliser uniqment dans ce envirnment)
 3-installation des bib:pip install streamlit pandas numpy matplotlib seaborn scikit-learn scipy liac-arff openpyxl
 (wide pour l'application utilise une zone plus large de l'écran. wt pour les imoji (windows+;))
-4-lencer le site
+4-lencer le site ( streamlit run app.py  )
