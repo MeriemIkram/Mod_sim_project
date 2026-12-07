@@ -37,7 +37,6 @@ def importation_fichie():
          return
 
        st.write("Aperçu du dataset :")
-       st.dataframe(df.head())
        st.session_state["df"] = df
        st.session_state["nom_fichier"] = fichier.name
        st.success("DataSet chargé avec succès !")
