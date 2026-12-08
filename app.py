@@ -4,6 +4,7 @@ from pathlib import Path
 from importation import importation_fichie as importation
 from exploration import exploration_donnees
 from modelisation_classification import modelisation_classification
+from pretraitement import pretraitement_donnees
 
 st.set_page_config(
     page_title="Projet_DATA-MINIG",
@@ -79,3 +80,5 @@ elif page == "Exploration des données":
     exploration_donnees()
 elif page == "Modélisation et classification":
     modelisation_classification()
+elif page == "Importation des données":
+    pretraitement_donnees()
