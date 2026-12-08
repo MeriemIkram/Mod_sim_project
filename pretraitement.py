@@ -18,6 +18,8 @@ def pretraitement_donnees():
     )
     X = df.drop(columns=[colonne_cible])
     y = df[colonne_cible]
+    st.write("Nombre de valeurs manquantes dans la cible :", y.isna().sum())
+    st.write("Valeurs manquantes par colonne :", df.isna().sum())
 
     pourcentage_test = st.slider(    #permettre à l'utilisateur de choisir le pourcentage des données réservé au test
     "Pourcentage des données pour le test",
@@ -29,10 +31,10 @@ def pretraitement_donnees():
 
     if st.button("Effectuer la séparation"):    #séparation des données et crée les quatre variables
         X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
-        test_size=pourcentage_test / 100,
-        random_state=42
+            X,
+            y,
+            test_size=pourcentage_test / 100,
+            random_state=42
         )  
 
         st.subheader("Répartition des classes")
