@@ -80,5 +80,5 @@ elif page == "Exploration des données":
     exploration_donnees()
 elif page == "Modélisation et classification":
     modelisation_classification()
-elif page == "Importation des données":
+elif page == "Prétraitement des données":
     pretraitement_donnees()
