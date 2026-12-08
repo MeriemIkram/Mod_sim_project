@@ -1,0 +1,5 @@
+Separation des donnees
+Valeurs manquantes
+Outliers
+Encodage
+Normalisation
