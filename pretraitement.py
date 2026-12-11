@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 
 def pretraitement_donnees():
@@ -259,6 +261,222 @@ def pretraitement_donnees():
                     X_train_traite = X_train_traite.loc[lignes_a_garder]
                     y_train_traite = y_train_traite.loc[X_train_traite.index]
 
+
+
+        if len(colonnes_numeriques) > 0:
+            with st.expander("Outliers restants après traitement", expanded=False):
+                resultats_finaux = {}
+
+                for colonne in colonnes_numeriques:
+                    borne_inf = resultats_outliers[colonne]["Borne inférieure"]
+                    borne_sup = resultats_outliers[colonne]["Borne supérieure"]
+                    nombre_restant = int(
+                         (
+                             (X_train_traite[colonne] < borne_inf) |
+                             (X_train_traite[colonne] > borne_sup)
+                             ).sum()
+                    )
+                    resultats_finaux[colonne] = nombre_restant
+                st.dataframe(
+                    pd.Series(resultats_finaux, name="Outliers restants"),
+                    use_container_width=True
+                )
+    #---------------------------------------------------------------
+    #             4. Encodage des variables catégorielles
+    #---------------------------------------------------------------
+    st.divider()
+    st.subheader("4. Encodage des variables catégorielles")
+
+    colonnes_categorielles = X_train_traite.select_dtypes(
+    exclude=["number"]
+    ).columns.tolist()
+
+    methodes_encodage = {}
+
+    if colonnes_categorielles:
+        for colonne in colonnes_categorielles:
+            st.write(f"Attribut : {colonne}")
+
+            methode = st.selectbox(
+                f"Choisir une méthode d'encodage pour {colonne}",
+                [
+                    "Aucun encodage",
+                    "Label Encoding",
+                    "One-Hot Encoding",
+                    "Ordinal Encoding"
+                ],
+                key=f"encodage_{colonne}"
+            )
+            methodes_encodage[colonne] = methode
+    else:
+        st.info("Aucune variable catégorielle à encoder.")
+
+    st.session_state["methodes_encodage"] = methodes_encodage
+
+    correspondances_label = {}
+    
+    for colonne, methode in methodes_encodage.items():
+        if methode == "Label Encoding":
+            categories = X_train_traite[colonne].unique()
+            correspondance = {
+                categorie: i
+                for i, categorie in enumerate(categories)
+            }
+            X_train_traite[colonne] = (
+                X_train_traite[colonne].map(correspondance)
+            )
+            X_test_traite[colonne] = (
+                X_test_traite[colonne].map(correspondance).fillna(-1)
+            )
+            correspondances_label[colonne] = correspondance
+    st.session_state["correspondances_label"] = correspondances_label  
+
+    # Application du One-Hot Encoding
+
+    encodeurs_onehot = {}
+
+    for colonne, methode in methodes_encodage.items():
+
+        if methode == "One-Hot Encoding":
+
+            encodeur = OneHotEncoder(
+                handle_unknown="ignore",
+                sparse_output=False
+            )
+
+            train_encode = encodeur.fit_transform(
+                X_train_traite[[colonne]]
+            )
+
+            test_encode = encodeur.transform(
+                X_test_traite[[colonne]]
+            )
+
+            nouvelles_colonnes = encodeur.get_feature_names_out([colonne])
+
+            df_train_encode = pd.DataFrame(
+                train_encode,
+                columns=nouvelles_colonnes,
+                index=X_train_traite.index
+            )
+
+            df_test_encode = pd.DataFrame(
+                test_encode,
+                columns=nouvelles_colonnes,
+                index=X_test_traite.index
+            )
+
+            X_train_traite = X_train_traite.drop(columns=[colonne])
+            X_test_traite = X_test_traite.drop(columns=[colonne])
+
+            X_train_traite = pd.concat([X_train_traite, df_train_encode], axis=1)
+            X_test_traite = pd.concat([X_test_traite, df_test_encode], axis=1)
+
+            encodeurs_onehot[colonne] = encodeur
+
+    st.session_state["encodeurs_onehot"] = encodeurs_onehot
+
+
+    # Application du Ordinal Encoding
+
+    correspondances_ordinal = {}
+
+    for colonne, methode in methodes_encodage.items():
+        if methode == "Ordinal Encoding":
+            categories = list(X_train_traite[colonne].unique())
+            st.write(f"Définir l'ordre des catégories de {colonne}")
+            ordre_categories = []
+
+            for i in range(len(categories)):
+                categorie = st.selectbox(
+                    f"Choisir la catégorie de priorité {i + 1}",
+                    categories,
+                    key=f"ordre_{colonne}_{i}"
+                )
+                ordre_categories.append(categorie)
+                categories.remove(categorie)
+            correspondance = {
+                categorie: i
+                for i, categorie in enumerate(ordre_categories)
+            }
+
+            X_train_traite[colonne] = (
+                X_train_traite[colonne].map(correspondance)
+            )
+
+            X_test_traite[colonne] = (
+                X_test_traite[colonne].map(correspondance).fillna(-1)
+            )
+
+            correspondances_ordinal[colonne] = correspondance
+
+    st.session_state["correspondances_ordinal"] = correspondances_ordinal
+    #---------------------------------------------------------------
+    #            Normalisation des donner
+    #----------------------------------------------------------
+    # 5. Normalisation des variables numériques
+
+    st.subheader("5. Normalisation des variables numériques")
+
+    colonnes_numeriques = X_train_traite.select_dtypes(
+        include=["number"]
+    ).columns.tolist()
+
+    methodes_normalisation = {}
+
+    if colonnes_numeriques:
+
+        for colonne in colonnes_numeriques:
+
+            st.write(f"Attribut : {colonne}")
+
+            methode = st.selectbox(
+                f"Choisir une méthode de normalisation pour {colonne}",
+                [
+                    "Aucune normalisation",
+                    "Min-Max Scaling",
+                    "Standardisation"
+                ],
+                key=f"normalisation_{colonne}"
+            )
+
+            methodes_normalisation[colonne] = methode
+
+    else:
+        st.info("Aucune variable numérique à normaliser.")
+
+    st.session_state["methodes_normalisation"] = methodes_normalisation
+    # Application de la normalisation
+
+    scalers = {}
+
+    for colonne, methode in methodes_normalisation.items():
+
+        if methode == "Min-Max Scaling":
+
+            scaler = MinMaxScaler()
+
+        elif methode == "Standardisation":
+
+            scaler = StandardScaler()
+
+        else:
+            continue
+
+        X_train_traite[[colonne]] = scaler.fit_transform(
+            X_train_traite[[colonne]]
+        )
+
+        X_test_traite[[colonne]] = scaler.transform(
+            X_test_traite[[colonne]]
+        )
+
+        scalers[colonne] = scaler
+
+    st.session_state["scalers"] = scalers
+
+
+
     # Sauvegarde dans st.session_state pour la modélisation
     st.session_state["X_train_pretraite"] = X_train_traite
     st.session_state["X_test_pretraite"] = X_test_traite
@@ -276,11 +494,4 @@ def pretraitement_donnees():
     c3.metric("Attributs", X_train_traite.shape[1])
     c4.metric("Variables cat. à encoder", len(X_train_traite.select_dtypes(exclude=["number"]).columns))
 
-    if len(colonnes_numeriques) > 0:
-        with st.expander("Outliers restants après traitement", expanded=False):
-            resultats_finaux = {}
-            for colonne in colonnes_numeriques:
-                borne_inf = resultats_outliers[colonne]["Borne inférieure"]
-                borne_sup = resultats_outliers[colonne]["Borne supérieure"]
-                resultats_finaux[colonne] = int(((X_train_traite[colonne] < borne_inf) | (X_train_traite[colonne] > borne_sup)).sum())
-            st.dataframe(pd.Series(resultats_finaux, name="Outliers restants"), use_container_width=True)
+
