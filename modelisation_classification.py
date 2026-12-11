@@ -9,14 +9,14 @@ from sklearn.base import BaseEstimator, ClassifierMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler, OneHotEncoder, LabelEncoder
+from sklearn.preprocessing import StandardScaler, OneHotEncoder, LabelEncoder, label_binarize
 from sklearn.model_selection import (train_test_split, GridSearchCV, StratifiedKFold,
                                      RepeatedStratifiedKFold, cross_val_score)
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.tree import DecisionTreeClassifier, plot_tree
 from sklearn.metrics import (accuracy_score, precision_recall_fscore_support,
-                             confusion_matrix)
+                             confusion_matrix, roc_curve, auc)
 
 KNN = "KNN"
 NB = "Naïve Bayes"
@@ -185,6 +185,107 @@ DESCRIPTIONS = {
 
 #  Étape commune : cible, attributs, découpage
 
+def _discretiser_cible_continue(y_train, y_test=None):
+    """Discrétise une cible numérique continue en classes pour la classification."""
+    st.info("La cible est numérique continue : elle doit être transformée en classes pour la classification.")
+    c1, c2 = st.columns(2)
+    n_classes = c1.slider("Nombre de classes", 2, 6, 3)
+    methode = c2.radio("Méthode de découpage",
+                       ["Effectifs égaux (quantiles)", "Intervalles de même largeur"], horizontal=True)
+    if methode.startswith("Effectifs"):
+        codes_tr, bornes = pd.qcut(y_train, n_classes, labels=False, retbins=True, duplicates="drop")
+    else:
+        codes_tr, bornes = pd.cut(y_train, n_classes, labels=False, retbins=True, include_lowest=True)
+    nb_intervalles = len(bornes) - 1
+    if nb_intervalles == 3:
+        libelles = ["Bas", "Moyen", "Élevé"]
+    elif nb_intervalles == 2:
+        libelles = ["Bas", "Élevé"]
+    else:
+        libelles = [f"C{i + 1}" for i in range(nb_intervalles)]
+    noms = {i: f"{libelles[i]} [{bornes[i]:.4g} ; {bornes[i + 1]:.4g}]" for i in range(nb_intervalles)}
+    y_tr_disc = codes_tr.map(noms)
+    desc_disc = (n_classes, methode)
+    st.write("Classes obtenues :", y_tr_disc.value_counts().sort_index().to_dict())
+
+    if y_test is None:
+        return y_tr_disc, None, desc_disc
+
+    bornes_test = bornes.copy()
+    bornes_test[0] = -np.inf
+    bornes_test[-1] = np.inf
+    codes_te = pd.cut(y_test, bornes_test, labels=False, include_lowest=True)
+    y_te_disc = codes_te.map(noms)
+    return y_tr_disc, y_te_disc, desc_disc
+
+
+def preparer_donnees_pretraitees():
+    """Prépare le contexte de modélisation à partir des données issues du prétraitement."""
+    X_tr = st.session_state["X_train_pretraite"].copy()
+    X_te = st.session_state["X_test_pretraite"].copy()
+    y_tr_brut = st.session_state["y_train_pretraite"].copy()
+    y_te_brut = st.session_state["y_test_pretraite"].copy()
+    cible = st.session_state.get("pretraitement_cible", "Cible")
+    methode_num = st.session_state.get("pretraitement_methode_num", "Non spécifiée")
+    outliers_cfg = st.session_state.get("pretraitement_methodes_outliers", {})
+
+    st.subheader("1. Données issues du prétraitement")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Variable cible", str(cible))
+    m2.metric("Train (lignes × col.)", f"{X_tr.shape[0]} × {X_tr.shape[1]}")
+    m3.metric("Test (lignes × col.)", f"{X_te.shape[0]} × {X_te.shape[1]}")
+    m4.metric("Imputation num.", str(methode_num))
+
+    if outliers_cfg:
+        traites = [f"{col} ({m})" for col, m in outliers_cfg.items() if m != "Aucun traitement"]
+        if traites:
+            st.caption("Traitements des outliers appliqués : " + ", ".join(traites))
+
+    possibles = list(X_tr.columns)
+    features = st.multiselect("Attributs utilisés pour la prédiction", possibles, default=possibles, key="feat_pretraite")
+    st.caption("Retirez les colonnes inutiles (identifiant, index…) si nécessaire.")
+    if not features:
+        st.warning("Sélectionnez au moins un attribut.")
+        return None
+
+    X_tr = X_tr[features].copy()
+    X_te = X_te[features].copy()
+
+    desc_disc = None
+    if pd.api.types.is_numeric_dtype(y_tr_brut) and y_tr_brut.nunique() > 10:
+        y_tr_brut, y_te_brut, desc_disc = _discretiser_cible_continue(y_tr_brut, y_te_brut)
+
+    m_tr = y_tr_brut.notna()
+    m_te = y_te_brut.notna()
+    X_tr, y_tr_brut = X_tr.loc[m_tr].copy(), y_tr_brut.loc[m_tr]
+    X_te, y_te_brut = X_te.loc[m_te].copy(), y_te_brut.loc[m_te]
+
+    le = LabelEncoder()
+    le.fit(pd.concat([y_tr_brut, y_te_brut]).astype(str))
+    y_tr = pd.Series(le.transform(y_tr_brut.astype(str)), index=X_tr.index)
+    y_te = pd.Series(le.transform(y_te_brut.astype(str)), index=X_te.index)
+    classes = list(le.classes_)
+
+    if len(classes) < 2:
+        st.error("La cible doit contenir au moins 2 classes.")
+        return None
+    if len(classes) > 20:
+        st.warning(f"La cible contient {len(classes)} classes : vérifiez que c'est bien une variable de classe.")
+
+    st.subheader("2. Paramètres communs")
+    c1, c2 = st.columns(2)
+    seed = int(c1.number_input("Graine aléatoire", value=42, step=1, key="seed_pretraite"))
+    n_plis = c2.slider("Plis de validation croisée (GridSearch)", 3, 10, 5, key="plis_pretraite")
+
+    return {
+        "is_pretraite": True,
+        "X_train": X_tr, "X_test": X_te, "y_train": y_tr, "y_test": y_te,
+        "classes": classes, "le": le, "cible": cible, "features": features,
+        "seed": seed, "n_plis": n_plis,
+        "signature": ("pretraite", cible, tuple(features), X_tr.shape, X_te.shape, seed, desc_disc)
+    }
+
+
 def preparer_donnees(df):
     st.subheader("1. Variable cible et attributs")
     cible = st.selectbox("Variable cible (classe à prédire)", df.columns, index=len(df.columns) - 1)
@@ -200,19 +301,7 @@ def preparer_donnees(df):
     desc_disc = None
     # Cible numérique continue -> discrétisation en classes
     if pd.api.types.is_numeric_dtype(y_brut) and y_brut.nunique() > 10:
-        st.info("La cible est numérique continue : elle doit être transformée en classes pour la classification.")
-        c1, c2 = st.columns(2)
-        n_classes = c1.slider("Nombre de classes", 2, 6, 3)
-        methode = c2.radio("Méthode de découpage",
-                           ["Effectifs égaux (quantiles)", "Intervalles de même largeur"], horizontal=True)
-        if methode.startswith("Effectifs"):
-            codes, bornes = pd.qcut(y_brut, n_classes, labels=False, retbins=True, duplicates="drop")
-        else:
-            codes, bornes = pd.cut(y_brut, n_classes, labels=False, retbins=True)
-        noms = {i: f"C{i + 1} [{bornes[i]:.4g} ; {bornes[i + 1]:.4g}]" for i in range(len(bornes) - 1)}
-        y_brut = codes.map(noms)
-        desc_disc = (n_classes, methode)
-        st.write("Classes obtenues :", y_brut.value_counts().sort_index().to_dict())
+        y_brut, _, desc_disc = _discretiser_cible_continue(y_brut)
 
     masque = y_brut.notna()
     X = df.loc[masque, features].copy()
@@ -231,22 +320,28 @@ def preparer_donnees(df):
     seed = int(c2.number_input("Graine aléatoire", value=42, step=1))
     n_plis = c3.slider("Plis de validation croisée (GridSearch)", 3, 10, 5)
 
-    return {"X": X, "y": y, "classes": classes, "le": le, "cible": cible, "features": features,
+    return {"is_pretraite": False, "X": X, "y": y, "classes": classes, "le": le, "cible": cible, "features": features,
             "taille_test": taille_test, "seed": seed, "n_plis": n_plis,
-            "signature": (cible, tuple(features), taille_test, seed, desc_disc)}
+            "signature": ("brut", cible, tuple(features), taille_test, seed, desc_disc)}
 
 
 # =====================================================================
 #  Entraînement d'UN algorithme (chaque algorithme est traité séparément)
 # =====================================================================
 def entrainer(nom, ctx, params, optimiser):
-    X, y, seed = ctx["X"], ctx["y"], ctx["seed"]
-    try:
-        Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=ctx["taille_test"], stratify=y, random_state=seed)
-    except ValueError:                       # une classe a trop peu d'exemples pour stratifier
-        Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=ctx["taille_test"], random_state=seed)
+    seed = ctx["seed"]
+    if ctx.get("is_pretraite"):
+        Xtr, Xte, ytr, yte = ctx["X_train"], ctx["X_test"], ctx["y_train"], ctx["y_test"]
+        X_cv = pd.concat([Xtr, Xte], axis=0)
+        y_cv = pd.concat([ytr, yte], axis=0)
+    else:
+        X_cv, y_cv = ctx["X"], ctx["y"]
+        try:
+            Xtr, Xte, ytr, yte = train_test_split(X_cv, y_cv, test_size=ctx["taille_test"], stratify=y_cv, random_state=seed)
+        except ValueError:                       # une classe a trop peu d'exemples pour stratifier
+            Xtr, Xte, ytr, yte = train_test_split(X_cv, y_cv, test_size=ctx["taille_test"], random_state=seed)
 
-    pipe = Pipeline([("prep", construire_preprocesseur(X, standardiser=(nom == KNN))),
+    pipe = Pipeline([("prep", construire_preprocesseur(Xtr, standardiser=(nom == KNN))),
                      ("clf", construire_modele(nom, params, seed))])
     t0 = time.time()
     if optimiser:                            # choix des hyperparamètres sur le jeu d'ENTRAÎNEMENT seulement
@@ -265,8 +360,8 @@ def entrainer(nom, ctx, params, optimiser):
 
     # Estimation plus FIABLE : validation croisée répétée (5 plis x 2) sur tout le jeu de données.
     # Le jeu de test seul est petit, donc son accuracy varie de plusieurs points d'un découpage à l'autre.
-    plis = max(2, min(5, int(y.value_counts().min())))
-    scores = cross_val_score(clone(pipe), X, y, scoring="accuracy",
+    plis = max(2, min(5, int(y_cv.value_counts().min())))
+    scores = cross_val_score(clone(pipe), X_cv, y_cv, scoring="accuracy",
                              cv=RepeatedStratifiedKFold(n_splits=plis, n_repeats=2, random_state=seed))
     return {"modele": pipe, "X_train": Xtr, "y_train": ytr, "X_test": Xte, "y_test": yte,
             "pred": pred, "classes": ctx["classes"], "label_encoder": ctx["le"],
@@ -288,6 +383,91 @@ def graphe_confusion(ax, res, titre):
     ax.set_title(titre)
     plt.setp(ax.get_xticklabels(), rotation=30, ha="right", fontsize=8)
     plt.setp(ax.get_yticklabels(), fontsize=8)
+
+
+def graphe_roc(ax, res, titre):
+    """Trace la courbe ROC (binaire ou One-vs-Rest multiclasse) avec l'AUC."""
+    pipe = res["modele"]
+    y_test = np.asarray(res["y_test"])
+    classes = res["classes"]
+    k = len(classes)
+
+    if not hasattr(pipe, "predict_proba"):
+        ax.text(0.5, 0.5, "Courbe ROC indisponible\n(predict_proba absent)",
+                ha="center", va="center")
+        ax.axis("off")
+        return
+
+    probas = pipe.predict_proba(res["X_test"])
+
+    if k == 2:
+        fpr, tpr, _ = roc_curve(y_test, probas[:, 1])
+        roc_auc = auc(fpr, tpr)
+        ax.plot(fpr, tpr, color="#2563eb", lw=2, label=f"ROC (AUC = {roc_auc:.3f})")
+    else:
+        y_bin = label_binarize(y_test, classes=list(range(k)))
+        couleurs = sns.color_palette("tab10", k)
+        for i in range(k):
+            if y_bin[:, i].sum() == 0 or y_bin[:, i].sum() == len(y_bin):
+                continue
+            fpr, tpr, _ = roc_curve(y_bin[:, i], probas[:, i])
+            roc_auc = auc(fpr, tpr)
+            nom_cls = classes[i].split(" [")[0]
+            ax.plot(fpr, tpr, color=couleurs[i], lw=1.8,
+                    label=f"{nom_cls} (AUC = {roc_auc:.3f})")
+
+    ax.plot([0, 1], [0, 1], color="gray", lw=1, linestyle="--", label="Aléatoire (AUC = 0.50)")
+    ax.set_xlim([0.0, 1.0])
+    ax.set_ylim([0.0, 1.05])
+    ax.set_xlabel("Taux de faux positifs (FPR)")
+    ax.set_ylabel("Taux de vrais positifs (TPR)")
+    ax.set_title(titre)
+    ax.legend(loc="lower right", fontsize=8)
+    ax.grid(alpha=0.25)
+
+
+def graphe_roc_comparaison(ax, resultats):
+    """Compare les courbes ROC (binaire ou macro-moyenne) des algorithmes entraînés."""
+    mean_fpr = np.linspace(0, 1, 100)
+    couleurs = sns.color_palette("Set2", len(resultats))
+
+    for (nom, res), coul in zip(resultats.items(), couleurs):
+        pipe = res["modele"]
+        if not hasattr(pipe, "predict_proba"):
+            continue
+        y_test = np.asarray(res["y_test"])
+        probas = pipe.predict_proba(res["X_test"])
+        k = len(res["classes"])
+
+        if k == 2:
+            fpr, tpr, _ = roc_curve(y_test, probas[:, 1])
+            roc_auc = auc(fpr, tpr)
+            ax.plot(fpr, tpr, color=coul, lw=2,
+                    label=f"{nom.replace('Arbre de décision ', '')} (AUC = {roc_auc:.3f})")
+        else:
+            y_bin = label_binarize(y_test, classes=list(range(k)))
+            tprs = []
+            for i in range(k):
+                if y_bin[:, i].sum() == 0 or y_bin[:, i].sum() == len(y_bin):
+                    continue
+                fpr, tpr, _ = roc_curve(y_bin[:, i], probas[:, i])
+                tprs.append(np.interp(mean_fpr, fpr, tpr))
+            if tprs:
+                mean_tpr = np.mean(tprs, axis=0)
+                mean_tpr[0] = 0.0
+                mean_tpr[-1] = 1.0
+                roc_auc = auc(mean_fpr, mean_tpr)
+                ax.plot(mean_fpr, mean_tpr, color=coul, lw=2,
+                        label=f"{nom.replace('Arbre de décision ', '')} (AUC macro = {roc_auc:.3f})")
+
+    ax.plot([0, 1], [0, 1], color="gray", lw=1, linestyle="--", label="Aléatoire")
+    ax.set_xlim([0.0, 1.0])
+    ax.set_ylim([0.0, 1.05])
+    ax.set_xlabel("Taux de faux positifs (FPR)")
+    ax.set_ylabel("Taux de vrais positifs (TPR)")
+    ax.set_title("Comparaison des courbes ROC")
+    ax.legend(loc="lower right", fontsize=8)
+    ax.grid(alpha=0.25)
 
 
 def dessiner_c45(clf, noms_vars, noms_classes, max_niveau, titre):
@@ -343,6 +523,9 @@ def afficher_algorithme(nom, res):
 
     st.markdown(f"## {nom}")
     st.write(DESCRIPTIONS[nom])
+    if nom == KNN:
+        k_val = res["params"].get("n_neighbors", res["params"].get("k", getattr(clf, "n_neighbors", "?")))
+        st.info(f"🔎 **Valeur de k utilisée (nombre de voisins) : `k = {k_val}`**")
     c = st.columns(4)
     c[0].metric("Accuracy (test)", f"{met['Accuracy (test)']:.3f}")
     c[1].metric("F1 macro (test)", f"{met['F1 (macro)']:.3f}")
@@ -350,12 +533,20 @@ def afficher_algorithme(nom, res):
     c[3].metric("Écart-type CV", f"± {met['Accuracy CV (écart-type)']:.3f}")
     st.caption(f"Hyperparamètres utilisés : {res['params']} — temps : {res['duree']:.1f} s")
 
-    # 1 graphique commun : la matrice de confusion
-    fig, ax = plt.subplots(figsize=(5.5, 4.2))
-    graphe_confusion(ax, res, f"Matrice de confusion - {nom}")
-    plt.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
+    # 2 graphiques communs : matrice de confusion et courbe ROC
+    col_cm, col_roc = st.columns(2)
+    with col_cm:
+        fig, ax = plt.subplots(figsize=(5.2, 4.2))
+        graphe_confusion(ax, res, f"Matrice de confusion - {nom}")
+        plt.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+    with col_roc:
+        fig, ax = plt.subplots(figsize=(5.2, 4.2))
+        graphe_roc(ax, res, f"Courbe ROC - {nom}")
+        plt.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
 
     # arbres : leur représentation graphique est essentielle
     if nom == CART_NOM:
@@ -378,7 +569,7 @@ def afficher_comparaison(resultats, ctx):
     if any(r["signature"] != ctx["signature"] for r in resultats.values()):
         st.warning("Certains résultats ne correspondent plus aux réglages actuels : relancez l'entraînement.")
     table = pd.DataFrame([{"Modèle": n, **r["metriques"]} for n, r in resultats.items()]).round(3)
-    st.dataframe(table, hide_index=True)
+    st.dataframe(table, hide_index=True, use_container_width=True)
 
     meilleur = table.loc[table["Accuracy CV (moy.)"].idxmax()]
     ecart = table["Accuracy CV (écart-type)"].mean()
@@ -387,21 +578,29 @@ def afficher_comparaison(resultats, ctx):
     st.caption(f"L'écart-type est d'environ {ecart:.3f} : des écarts d'accuracy plus petits que cela entre "
                "deux algorithmes ne sont pas significatifs.")
 
-    # 1 seul graphique de comparaison : accuracy test et accuracy CV (avec barre d'erreur)
-    fig, ax = plt.subplots(figsize=(8, 4.2))
-    x = np.arange(len(table))
-    ax.bar(x - 0.2, table["Accuracy (test)"], 0.4, label="Test (1 découpage)", color="#9ecae1")
-    ax.bar(x + 0.2, table["Accuracy CV (moy.)"], 0.4, yerr=table["Accuracy CV (écart-type)"],
-           capsize=4, label="Validation croisée (moy. ± écart-type)", color="#3182bd")
-    ax.set_xticks(x)
-    ax.set_xticklabels([n.replace("Arbre de décision ", "") for n in table["Modèle"]])
-    ax.set_ylim(0, 1)
-    ax.set_ylabel("Accuracy")
-    ax.set_title("Comparaison des algorithmes")
-    ax.legend(fontsize=8, loc="lower right")
-    plt.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
+    # 2 graphiques de comparaison : accuracy (test vs CV) et courbes ROC comparées
+    col_bar, col_roc = st.columns(2)
+    with col_bar:
+        fig, ax = plt.subplots(figsize=(6.2, 4.2))
+        x = np.arange(len(table))
+        ax.bar(x - 0.2, table["Accuracy (test)"], 0.4, label="Test (1 découpage)", color="#9ecae1")
+        ax.bar(x + 0.2, table["Accuracy CV (moy.)"], 0.4, yerr=table["Accuracy CV (écart-type)"],
+               capsize=4, label="Validation croisée (moy. ± écart-type)", color="#3182bd")
+        ax.set_xticks(x)
+        ax.set_xticklabels([n.replace("Arbre de décision ", "") for n in table["Modèle"]])
+        ax.set_ylim(0, 1)
+        ax.set_ylabel("Accuracy")
+        ax.set_title("Comparaison des algorithmes")
+        ax.legend(fontsize=8, loc="lower right")
+        plt.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+    with col_roc:
+        fig, ax = plt.subplots(figsize=(6.2, 4.2))
+        graphe_roc_comparaison(ax, resultats)
+        plt.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
 
 
 #  Page Streamlit
@@ -430,22 +629,44 @@ def parametres_manuels():
 
 
 def modelisation_classification():
-    st.title("Modélisation et classification des données")
+    st.title("🤖 Modélisation et classification des données")
+    st.caption("Entraînez et comparez KNN, Naïve Bayes, C4.5 et CART sur vos données prétraitées ou brutes.")
 
-    # Vérifier l'importation
-    if "df" not in st.session_state:
-        st.warning("Veuillez importer un dataset avant de continuer.")
+    has_pretraite = all(
+        k in st.session_state
+        for k in ("X_train_pretraite", "X_test_pretraite", "y_train_pretraite", "y_test_pretraite")
+    )
+
+    if "df" not in st.session_state and not has_pretraite:
+        st.warning("Veuillez d'abord importer un dataset (et effectuer le prétraitement) avant de continuer.")
         return
 
-    # Initialiser une copie de travail
-    df_original = st.session_state["df"]
-    if st.session_state.get("_exploration_df_id") != id(df_original):
-        st.session_state["df_nettoye"] = df_original.copy(deep=True)
-        st.session_state["_exploration_df_id"] = id(df_original)
-        st.session_state.pop("resultats_classification", None)
-    df = st.session_state["df_nettoye"]
+    # Choix de la source de données
+    if has_pretraite:
+        st.success("✅ Des données issues du **Prétraitement** sont disponibles et prêtes pour la modélisation.")
+        source = st.radio(
+            "Source des données pour la modélisation :",
+            ["Données prétraitées (Prétraitement)", "Jeu de données brut (nouveau découpage)"],
+            horizontal=True,
+            key="source_modelisation"
+        )
+        utiliser_pretraite = source.startswith("Données prétraitées")
+    else:
+        st.info("ℹ️ Aucune donnée prétraitée trouvée : utilisation du jeu de données brut. "
+                "Vous pouvez d'abord passer par **Prétraitement des données** pour nettoyer et séparer vos données.")
+        utiliser_pretraite = False
 
-    ctx = preparer_donnees(df)
+    if utiliser_pretraite:
+        ctx = preparer_donnees_pretraitees()
+    else:
+        df_original = st.session_state["df"]
+        if st.session_state.get("_exploration_df_id") != id(df_original):
+            st.session_state["df_nettoye"] = df_original.copy(deep=True)
+            st.session_state["_exploration_df_id"] = id(df_original)
+            st.session_state.pop("resultats_classification", None)
+        df = st.session_state["df_nettoye"]
+        ctx = preparer_donnees(df)
+
     if ctx is None:
         return
 
@@ -457,7 +678,7 @@ def modelisation_classification():
         with st.expander("Hyperparamètres manuels", expanded=True):
             params = parametres_manuels()
 
-    if st.button("Appliquer les algorithmes", type="primary"):
+    if st.button("🚀 Appliquer les algorithmes", type="primary"):
         if not algos:
             st.warning("Choisissez au moins un algorithme.")
             return
@@ -465,20 +686,23 @@ def modelisation_classification():
         barre = st.progress(0.0, text="Entraînement…")
         for i, nom in enumerate(algos):
             barre.progress(i / len(algos), text=f"Entraînement : {nom}…")
-            resultats[nom] = entrainer(nom, ctx, params[nom], optimiser)   # chaque algorithme séparément
+            resultats[nom] = entrainer(nom, ctx, params[nom], optimiser)
         barre.empty()
         st.session_state["resultats_classification"] = resultats
+        st.session_state["resultats_ctx"] = ctx
         st.success("Tous les algorithmes ont été appliqués.")
 
     resultats = st.session_state.get("resultats_classification")
     if not resultats:
         return
 
-    # une section (avec ses graphiques) par algorithme, puis la comparaison
-    
-    for nom in ALGOS:
-        if nom in resultats:
-            st.divider()
-            afficher_algorithme(nom, resultats[nom])
     st.divider()
-    afficher_comparaison(resultats, ctx)
+    noms_actifs = [n for n in ALGOS if n in resultats]
+    onglets = st.tabs(["📊 Comparaison globale"] + [f"🔹 {n.replace('Arbre de décision ', '')}" for n in noms_actifs])
+
+    with onglets[0]:
+        afficher_comparaison(resultats, ctx)
+
+    for idx, nom in enumerate(noms_actifs, start=1):
+        with onglets[idx]:
+            afficher_algorithme(nom, resultats[nom])
