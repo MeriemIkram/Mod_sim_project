@@ -66,7 +66,7 @@ def exploration_donnees():
 
 
 
-        st.subheader("4.1 Correction des types de données")
+        st.subheader("3. Correction des types de données")
 
         modifier_types = st.radio(
             "Souhaitez-vous modifier le type d'un ou plusieurs attributs ?",
@@ -140,12 +140,21 @@ def exploration_donnees():
                     st.rerun()
 
 
+        colonnes_categorielles = df.select_dtypes(
+        include=["object", "category"]
+        ).columns
 
+        for colonne in colonnes_categorielles:
+            df[colonne] = df[colonne].apply(
+                lambda x: x.strip().lower() if isinstance(x, str) else x
+            )
+
+        st.session_state["df"] = df
         #=====================================================
         #   le supprsion des doblen
         #====================================================
 
-        st.subheader("1. Détection et suppression des doublons")
+        st.subheader("4. Détection et suppression des doublons")
 
         nombre_doublons = int(df.duplicated().sum())
 
@@ -181,7 +190,7 @@ def exploration_donnees():
         # --------------------------------------------------
         # 3. STATISTIQUES DESCRIPTIVES
         # --------------------------------------------------
-        st.header("3. Statistiques descriptives")
+        st.header("5. Statistiques descriptives")
 
         st.dataframe(
             df.describe(include="all").T,
@@ -207,7 +216,7 @@ def exploration_donnees():
         # 4. VISUALISATION DES DONNEES
         # --------------------------------------------------
         # Histogrammes
-        st.subheader("4.1 Histogrammes")
+        st.subheader("6.1 Histogrammes")
 
         if colonnes_num:
 
@@ -235,7 +244,7 @@ def exploration_donnees():
             st.info("Aucune variable numérique disponible.")
 
         # Diagrammes en barres
-        st.subheader("4.2 Distribution des variables catégorielles")
+        st.subheader("6.2 Distribution des variables catégorielles")
 
         if colonnes_cat:
 
@@ -269,7 +278,7 @@ def exploration_donnees():
             st.info("Aucune variable catégorielle disponible.")
 
         # Boxplots
-        st.subheader("4.3 Boxplots")
+        st.subheader("6.3 Boxplots")
 
         if colonnes_num:
 
@@ -295,7 +304,7 @@ def exploration_donnees():
                 plt.close(fig)
 
         # Matrice de corrélation
-        st.subheader("4.4 Matrice de corrélation")
+        st.subheader("6.4 Matrice de corrélation")
 
         if len(colonnes_num) >= 2:
 

@@ -13,35 +13,6 @@ def pretraitement_donnees():
 
     df = st.session_state["df"]
 
-
-    # --------------------------------------------------
-    # 1. DÉTECTION ET SUPPRESSION DES DOUBLONS
-    # --------------------------------------------------
-
-    st.subheader("1. Détection et suppression des doublons")
-
-    nombre_doublons = int(df.duplicated().sum())
-
-    if nombre_doublons == 0:
-        st.success("Votre dataset ne contient aucun doublon. Vous pouvez continuer.")
-
-    else:
-        st.warning(
-            f"Votre dataset contient {nombre_doublons} doublon(s). "
-            "Vous devez les supprimer avant de continuer."
-        )
-
-        if st.button("Supprimer les doublons", type="primary"):
-            df = df.drop_duplicates().copy()
-
-            st.session_state["df"] = df
-            st.success("Les doublons ont été supprimés avec succès !")
-
-            st.write("Dimensions du dataset après suppression :", df.shape)
-
-            st.rerun()
-
-
     # --------------------------------------------------
     # 1. SÉLECTION DE LA CIBLE & SÉPARATION TRAIN / TEST
     # --------------------------------------------------
