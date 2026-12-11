@@ -8,194 +8,311 @@ import io
 
 def exploration_donnees():
 
-    st.title("Exploration et visualisation des données")
+        st.title("Exploration et visualisation des données")
 
-    # Vérifier l'importation
-    if "df" not in st.session_state:
-        st.warning("Veuillez importer un dataset avant de continuer.")
-        return
+        # Vérifier l'importation
+        if "df" not in st.session_state:
+            st.warning("Veuillez importer un dataset avant de continuer.")
+            return
 
-    df = st.session_state["df"]
+        df = st.session_state["df"]
 
-    # --------------------------------------------------
-    # 1. APERÇU DU DATASET
-    # --------------------------------------------------
-    st.header("1. Aperçu du dataset")
-
-    st.subheader("Premières lignes")
-    st.dataframe(df.head(5), use_container_width=True)
-
-    st.subheader("Dimensions du dataset")
-
-    col1, col2 = st.columns(2)
-    col1.metric("Nombre de lignes", df.shape[0])
-    col2.metric("Nombre de colonnes", df.shape[1])
-
-    # --------------------------------------------------
-    # 2. INFORMATIONS SUR LES ATTRIBUTS
-    # --------------------------------------------------
-    st.header("2. Informations sur les attributs")
-
-    buffer = io.StringIO()
-    df.info(buf=buffer)
-
-    with st.expander("Informations générales du dataset"):
-        st.text(buffer.getvalue())
-
-    types = pd.DataFrame({
-        "Attribut": df.columns,
-        "Type": df.dtypes.astype(str).values,
-        "Valeurs manquantes": df.isna().sum().values,
-        "Valeurs uniques": df.nunique(dropna=True).values
-    })
-
-    st.dataframe(types, use_container_width=True)
-
-    # --------------------------------------------------
-    # 3. STATISTIQUES DESCRIPTIVES
-    # --------------------------------------------------
-    st.header("3. Statistiques descriptives")
-
-    st.dataframe(
-        df.describe(include="all").T,
-        use_container_width=True
-    )
-
-    # Diagnostic des valeurs manquantes et doublons
-    st.subheader("Valeurs manquantes et doublons")
-
-    col1, col2 = st.columns(2)
-
-    col1.metric(
-        "Valeurs manquantes",
-        int(df.isna().sum().sum())
-    )
-
-    col2.metric(
-        "Lignes dupliquées",
-        int(df.duplicated().sum())
-    )
-
-    # --------------------------------------------------
-    # 4. VISUALISATION DES DONNEES
-    # --------------------------------------------------
-    st.header("4. Visualisation des données")
-
-    colonnes_num = df.select_dtypes(
+        colonnes_num = df.select_dtypes(
         include="number"
-    ).columns.tolist()
+        ).columns.tolist()
 
-    colonnes_cat = df.select_dtypes(
+        colonnes_cat = df.select_dtypes(
         include=["object", "category", "bool"]
-    ).columns.tolist()
+        ).columns.tolist()
 
-    # Histogrammes
-    st.subheader("4.1 Histogrammes")
+        # --------------------------------------------------
+        # 1. APERÇU DU DATASET
+        # --------------------------------------------------
+        st.header("1. Aperçu du dataset")
 
-    if colonnes_num:
+        st.subheader("Premières lignes")
+        st.dataframe(df.head(5), use_container_width=True)
 
-        variable = st.selectbox(
-            "Choisir une variable numérique",
-            colonnes_num,
-            key="hist_variable"
+        st.subheader("Dimensions du dataset")
+
+        col1, col2 = st.columns(2)
+        col1.metric("Nombre de lignes", df.shape[0])
+        col2.metric("Nombre de colonnes", df.shape[1])
+
+        # --------------------------------------------------
+        # 2. INFORMATIONS SUR LES ATTRIBUTS
+        # --------------------------------------------------
+        st.header("2. Informations sur les attributs")
+
+        buffer = io.StringIO()
+        df.info(buf=buffer)
+
+        with st.expander("Informations générales du dataset"):
+            st.text(buffer.getvalue())
+
+        types = pd.DataFrame({
+            "Attribut": df.columns,
+            "Type": df.dtypes.astype(str).values,
+            "Valeurs manquantes": df.isna().sum().values,
+            "Valeurs uniques": df.nunique(dropna=True).values
+        })
+
+        st.dataframe(types, use_container_width=True)
+        #==========================================================
+        #      changment se type
+        #=======================================================
+        st.write("Attributs numériques :", colonnes_num)
+        st.write("Attributs catégoriels :", colonnes_cat)
+
+
+
+        st.subheader("4.1 Correction des types de données")
+
+        modifier_types = st.radio(
+            "Souhaitez-vous modifier le type d'un ou plusieurs attributs ?",
+            ["Non", "Oui"],
+            horizontal=True,
+            key="modifier_types"
         )
+        
+        if modifier_types == "Oui":
 
-        fig, ax = plt.subplots()
+            attributs_selectionnes = st.multiselect(
+                "Sélectionnez les attributs dont vous souhaitez modifier le type :",
+                df.columns.tolist(),
+                key="attributs_selectionnes"
+            )
 
-        sns.histplot(
-            df[variable].dropna(),
-            kde=True,
-            ax=ax
-        )
+            for colonne in attributs_selectionnes:
 
-        ax.set_title(f"Distribution de {variable}")
-        ax.set_xlabel(variable)
+                st.write(f"Modification du type de : **{colonne}**")
 
-        st.pyplot(fig)
-        plt.close(fig)
+                nouveau_type = st.selectbox(
+                    f"Choisir le nouveau type pour {colonne}",
+                    ["Conserver le type actuel", "int", "float", "str", "category"],
+                    key=f"type_{colonne}"
+                )
+            
+            if st.button("Appliquer les modifications", type="primary"):
 
-    else:
-        st.info("Aucune variable numérique disponible.")
+                df_modifie = df.copy()
+                erreurs = []
 
-    # Diagrammes en barres
-    st.subheader("4.2 Distribution des variables catégorielles")
+                for colonne in attributs_selectionnes:
 
-    if colonnes_cat:
+                    nouveau_type = st.session_state[f"type_{colonne}"]
 
-        variable_cat = st.selectbox(
-            "Choisir une variable catégorielle",
-            colonnes_cat,
-            key="cat_variable"
-        )
+                    try:
+                        if nouveau_type == "int":
+                            df_modifie[colonne] = (
+                                df_modifie[colonne]
+                                .astype(str)
+                                .str.replace('"', '', regex=False)
+                                .str.replace("'", '', regex=False)
+                                .astype(int)
+                            )
 
-        effectifs = df[variable_cat].value_counts(
-            dropna=False
-        )
+                        elif nouveau_type == "float":
+                            df_modifie[colonne] = (
+                                df_modifie[colonne]
+                                .astype(str)
+                                .str.replace('"', '', regex=False)
+                                .str.replace("'", '', regex=False)
+                                .astype(float)
+                            )
+
+                        elif nouveau_type == "str":
+                            df_modifie[colonne] = df_modifie[colonne].astype(str)
+
+                        elif nouveau_type == "category":
+                            df_modifie[colonne] = df_modifie[colonne].astype("category")
+
+                    except (ValueError, TypeError) as e:
+                        erreurs.append(f"{colonne} : {e}")
+
+                if erreurs:
+                    for erreur in erreurs:
+                        st.error(f"Conversion impossible — {erreur}")
+
+                else:
+                    st.session_state["df"] = df_modifie
+                    st.success("Les types de données ont été modifiés et sauvegardés avec succès !")
+                    st.rerun()
+
+
+
+        #=====================================================
+        #   le supprsion des doblen
+        #====================================================
+
+        st.subheader("1. Détection et suppression des doublons")
+
+        nombre_doublons = int(df.duplicated().sum())
+
+        if nombre_doublons == 0:
+            st.success("Votre dataset ne contient aucun doublon. Vous pouvez continuer.")
+
+        else:
+            st.warning(
+                f"Votre dataset contient {nombre_doublons} doublon(s). "
+                "Vous devez les supprimer avant de continuer."
+            )
+
+            if st.button("Supprimer les doublons", type="primary"):
+                df = df.drop_duplicates().copy()
+
+                st.session_state["df"] = df
+                st.success("Les doublons ont été supprimés avec succès !")
+
+                st.write("Dimensions du dataset après suppression :", df.shape)
+
+                st.rerun()
+
+        colonnes_num = df.select_dtypes(
+            include="number"
+            ).columns.tolist()
+
+        colonnes_cat = df.select_dtypes(
+            include=["object", "category", "bool"]
+            ).columns.tolist()
+
+
+
+        # --------------------------------------------------
+        # 3. STATISTIQUES DESCRIPTIVES
+        # --------------------------------------------------
+        st.header("3. Statistiques descriptives")
 
         st.dataframe(
-            effectifs.rename("Effectif"),
+            df.describe(include="all").T,
             use_container_width=True
         )
 
-        fig, ax = plt.subplots()
+        # Diagnostic des valeurs manquantes et doublons
+        st.subheader("Valeurs manquantes et doublons")
 
-        effectifs.plot(kind="bar", ax=ax)
+        col1, col2 = st.columns(2)
 
-        ax.set_title(f"Distribution de {variable_cat}")
-        ax.set_ylabel("Effectif")
-        ax.tick_params(axis="x", rotation=45)
-
-        st.pyplot(fig)
-        plt.close(fig)
-
-    else:
-        st.info("Aucune variable catégorielle disponible.")
-
-    # Boxplots
-    st.subheader("4.3 Boxplots")
-
-    if colonnes_num:
-
-        choix = st.multiselect(
-            "Choisir les variables numériques",
-            colonnes_num,
-            default=colonnes_num[:min(3, len(colonnes_num))],
-            key="choix_boxplot"
+        col1.metric(
+            "Valeurs manquantes",
+            int(df.isna().sum().sum())
         )
 
-        if choix:
+        col2.metric(
+            "Lignes dupliquées",
+            int(df.duplicated().sum())
+        )
 
-            fig, ax = plt.subplots(figsize=(10, 5))
+        # --------------------------------------------------
+        # 4. VISUALISATION DES DONNEES
+        # --------------------------------------------------
+        # Histogrammes
+        st.subheader("4.1 Histogrammes")
 
-            sns.boxplot(
-                data=df[choix],
+        if colonnes_num:
+
+            variable = st.selectbox(
+                "Choisir une variable numérique",
+                colonnes_num,
+                key="hist_variable"
+            )
+
+            fig, ax = plt.subplots()
+
+            sns.histplot(
+                df[variable].dropna(),
+                kde=True,
                 ax=ax
             )
 
-            ax.set_title("Boxplots des variables numériques")
+            ax.set_title(f"Distribution de {variable}")
+            ax.set_xlabel(variable)
 
             st.pyplot(fig)
             plt.close(fig)
 
-    # Matrice de corrélation
-    st.subheader("4.4 Matrice de corrélation")
+        else:
+            st.info("Aucune variable numérique disponible.")
 
-    if len(colonnes_num) >= 2:
+        # Diagrammes en barres
+        st.subheader("4.2 Distribution des variables catégorielles")
 
-        fig, ax = plt.subplots(figsize=(10, 6))
+        if colonnes_cat:
 
-        sns.heatmap(
-            df[colonnes_num].corr(),
-            annot=True,
-            cmap="coolwarm",
-            fmt=".2f",
-            ax=ax
-        )
+            variable_cat = st.selectbox(
+                "Choisir une variable catégorielle",
+                colonnes_cat,
+                key="cat_variable"
+            )
 
-        ax.set_title("Matrice de corrélation")
+            effectifs = df[variable_cat].value_counts(
+                dropna=False
+            )
 
-        st.pyplot(fig)
-        plt.close(fig)
+            st.dataframe(
+                effectifs.rename("Effectif"),
+                use_container_width=True
+            )
 
-    else:
-        st.info("Il faut au moins deux variables numériques.")
+            fig, ax = plt.subplots()
+
+            effectifs.plot(kind="bar", ax=ax)
+
+            ax.set_title(f"Distribution de {variable_cat}")
+            ax.set_ylabel("Effectif")
+            ax.tick_params(axis="x", rotation=45)
+
+            st.pyplot(fig)
+            plt.close(fig)
+
+        else:
+            st.info("Aucune variable catégorielle disponible.")
+
+        # Boxplots
+        st.subheader("4.3 Boxplots")
+
+        if colonnes_num:
+
+            choix = st.multiselect(
+                "Choisir les variables numériques",
+                colonnes_num,
+                default=colonnes_num[:min(3, len(colonnes_num))],
+                key="choix_boxplot"
+            )
+
+            if choix:
+
+                fig, ax = plt.subplots(figsize=(10, 5))
+
+                sns.boxplot(
+                    data=df[choix],
+                    ax=ax
+                )
+
+                ax.set_title("Boxplots des variables numériques")
+
+                st.pyplot(fig)
+                plt.close(fig)
+
+        # Matrice de corrélation
+        st.subheader("4.4 Matrice de corrélation")
+
+        if len(colonnes_num) >= 2:
+
+            fig, ax = plt.subplots(figsize=(10, 6))
+
+            sns.heatmap(
+                df[colonnes_num].corr(),
+                annot=True,
+                cmap="coolwarm",
+                fmt=".2f",
+                ax=ax
+            )
+
+            ax.set_title("Matrice de corrélation")
+
+            st.pyplot(fig)
+            plt.close(fig)
+
+        else:
+            st.info("Il faut au moins deux variables numériques.")
